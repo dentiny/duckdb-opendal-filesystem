@@ -252,9 +252,9 @@ bool OpenDALFileSystem::ListFiles(const string &path_p, const std::function<void
 	if (parsed_path.path.empty()) {
 		throw InvalidInputException("OpenDAL directory path must not be empty");
 	}
-	auto entries = op->List(parsed_path.path);
-	for (const auto &entry : entries) {
-		callback_p(entry.path, !entry.path.empty() && entry.path.back() == '/');
+	auto lister = op->GetLister(parsed_path.path);
+	while (auto entry = lister.Next()) {
+		callback_p(entry->path, !entry->path.empty() && entry->path.back() == '/');
 	}
 	return true;
 }

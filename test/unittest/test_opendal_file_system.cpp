@@ -245,6 +245,25 @@ TEST_CASE("OpenDAL filesystem batch remove deletes grouped objects", "[opendalfs
 	REQUIRE(!fs.FileExists("fs://second.txt"));
 }
 
+TEST_CASE("OpenDAL streams directory entries and propagates callback errors", "[opendalfs]") {
+	TemporaryDirectory directory;
+	OpenDALFileSystem fs({{"root", directory.Path()}});
+	fs.CreateDirectory("fs://parent/");
+	fs.CreateDirectory("fs://parent/child/");
+	auto file = fs.OpenFile("fs://parent/item", FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_FILE_CREATE_NEW);
+	file->Close();
+	unordered_map<string, bool> entries;
+	REQUIRE(fs.ListFiles("fs://parent/", [&](const string &path, bool dir) { entries[path] = dir; }));
+	REQUIRE(entries.at("parent/child/"));
+	REQUIRE_FALSE(entries.at("parent/item"));
+	idx_t seen = 0;
+	REQUIRE_THROWS(fs.ListFiles("fs://parent/", [&](const string &, bool) {
+		++seen;
+		throw IOException("stop listing");
+	}));
+	REQUIRE(seen == 1);
+}
+
 TEST_CASE("OpenDAL filesystem creates and lists directories in the memory backend", "[opendalfs]") {
 	OpenDALFileSystem fs;
 
