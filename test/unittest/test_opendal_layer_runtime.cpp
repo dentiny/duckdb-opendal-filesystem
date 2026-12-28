@@ -102,6 +102,16 @@ private:
 
 } // namespace
 
+TEST_CASE("OpenDAL reader reuses a known empty file size without another HEAD", "[opendalfs]") {
+	MockHttpService service(MockHttpService::Mode::SUCCEED, 3);
+	OpenDALFileSystem fs;
+	auto reader = fs.OpenFile(service.Endpoint() + "/empty", FileFlags::FILE_FLAGS_READ);
+	char byte;
+	REQUIRE(reader->Read(&byte, 1) == 0);
+	// Exists and Stat each issue one HEAD. GetReader must not issue a third.
+	REQUIRE(service.RequestCount() == 2);
+}
+
 TEST_CASE("OpenDAL timeout layer stops a stalled service request", "[opendalfs][layers]") {
 	MockHttpService service(MockHttpService::Mode::DELAY, 1, std::chrono::milliseconds(500));
 	std::vector<std::unique_ptr<opendal::OperatorOption>> layers;
