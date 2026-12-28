@@ -191,6 +191,23 @@ TEST_CASE("OpenDAL filesystem supports concurrent positional reads", "[opendalfs
 	REQUIRE(reader.Tell() == 0);
 }
 
+TEST_CASE("OpenDAL exclusive creation preserves existing objects", "[opendalfs]") {
+	TemporaryDirectory directory;
+	OpenDALFileSystem fs({{"root", directory.Path()}});
+	const auto flags =
+	    FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_FILE_CREATE | FileFlags::FILE_FLAGS_EXCLUSIVE_CREATE;
+	auto writer = fs.OpenFile("fs://exclusive", flags);
+	char value[] = "abc";
+	writer->Write(value, 3);
+	writer->Close();
+	REQUIRE_THROWS(fs.OpenFile("fs://exclusive", flags));
+	REQUIRE(fs.OpenFile("fs://exclusive", flags | FileFlags::FILE_FLAGS_NULL_IF_EXISTS) == nullptr);
+	auto reader = fs.OpenFile("fs://exclusive", FileFlags::FILE_FLAGS_READ);
+	char bytes[3];
+	REQUIRE(reader->Read(bytes, 3) == 3);
+	REQUIRE(string(bytes, 3) == "abc");
+}
+
 TEST_CASE("OpenDAL filesystem rejects invalid paths and closed handles", "[opendalfs]") {
 	OpenDALFileSystem fs;
 	REQUIRE(fs.OpenFile("memory://missing.txt",

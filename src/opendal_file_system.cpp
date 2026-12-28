@@ -124,6 +124,17 @@ unique_ptr<FileHandle> OpenDALFileSystem::OpenFile(const string &path_p, FileOpe
 	}
 
 	const bool exists = op->Exists(parsed_path.path);
+	if (flags_p.ExclusiveCreate()) {
+		if (exists) {
+			if (flags_p.ReturnNullIfExists()) {
+				return nullptr;
+			}
+			throw IOException("OpenDAL object already exists: %s", path_p);
+		}
+		if (!op->Info().write_with_if_not_exists) {
+			throw NotImplementedException("OpenDAL backend does not support exclusive creation");
+		}
+	}
 	if (!exists && !options.create) {
 		if (flags_p.ReturnNullIfNotExists()) {
 			return nullptr;
@@ -500,6 +511,13 @@ void OpenDALReadHandle::Close() {
 OpenDALWriteHandle::OpenDALWriteHandle(OpenDALFileSystem &fs_p, unique_ptr<opendal::Operator> op_p, string full_path_p,
                                        string path_p, FileOpenFlags flags_p, bool initialize_empty_p)
     : OpenDALFileHandle(fs_p, std::move(op_p), std::move(full_path_p), std::move(path_p), flags_p) {
+	if (flags_p.ExclusiveCreate()) {
+		// A preliminary empty write would cause our own conditional upload to fail.
+		opendal::WriteOptions options;
+		options.if_not_exists = true;
+		writer = make_uniq<opendal::Writer>(op->GetWriter(path, options));
+		return;
+	}
 	if (initialize_empty_p) {
 		op->Write(path, std::string_view());
 	}
@@ -507,7 +525,11 @@ OpenDALWriteHandle::OpenDALWriteHandle(OpenDALFileSystem &fs_p, unique_ptr<opend
 }
 
 OpenDALWriteHandle::~OpenDALWriteHandle() noexcept {
-	Close();
+	try {
+		Close();
+	} catch (...) {
+		// Explicit Close propagates upload errors. Destructors cannot throw.
+	}
 }
 
 idx_t OpenDALWriteHandle::WriteAt(const void *buffer_p, idx_t size_p, idx_t offset_p) {
@@ -554,9 +576,9 @@ void OpenDALWriteHandle::Close() {
 	if (closed) {
 		return;
 	}
-	writer->Close();
-	writer.reset();
+	auto pending = std::move(writer);
 	OpenDALFileHandle::Close();
+	pending->Close();
 }
 
 } // namespace duckdb
