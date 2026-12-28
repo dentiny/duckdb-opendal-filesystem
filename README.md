@@ -144,6 +144,16 @@ The values above are the defaults. `opendal_retry_max_times` is the maximum numb
 the total number of attempts can therefore be one greater. Because the timeout is applied per attempt, total elapsed
 time can exceed a single timeout interval when retries occur.
 
+## Object content language
+
+`opendal_content_language(uri)` returns the object's Content-Language header as a `VARCHAR`.
+It returns `NULL` for a missing object or an absent field. The URI must be handled by the OpenDAL filesystem
+for this field to be populated.
+
+```sql
+SELECT opendal_content_language('s3://analytics/events.parquet');
+```
+
 ## Known limitation
 
 - Every read operation currently incurs an extra memory copy because DuckDB's filesystem read API uses caller-provided

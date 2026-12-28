@@ -26,6 +26,9 @@ FileMetadata ConvertMetadata(const opendal::Metadata &metadata_p) {
 	result.file_type = metadata_p.IsFile()  ? FileType::FILE_TYPE_REGULAR
 	                   : metadata_p.IsDir() ? FileType::FILE_TYPE_DIR
 	                                        : FileType::FILE_TYPE_INVALID;
+	if (const auto &language = metadata_p.ContentLanguage()) {
+		result.extended_file_info.emplace("opendal_content_language", Value(*language));
+	}
 	if (metadata_p.LastModified()) {
 		const auto micros =
 		    std::chrono::duration_cast<std::chrono::microseconds>(metadata_p.LastModified()->time_since_epoch())
