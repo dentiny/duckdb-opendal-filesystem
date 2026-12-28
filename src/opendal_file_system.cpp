@@ -38,6 +38,11 @@ FileMetadata StatObject(opendal::Operator &op_p, const string &path_p,
 		result.last_modification_time = Timestamp::FromEpochMicroSeconds(micros);
 	}
 	result.version_tag = metadata_p.Etag().value_or(string());
+	// Weak entity tags cannot satisfy an HTTP If-Match comparison.
+	if (reader_options_p && !result.version_tag.empty() && result.version_tag.compare(0, 2, "W/") != 0 &&
+	    result.version_tag != "*" && op_p.Info().read_with_if_match) {
+		reader_options_p->if_match = result.version_tag;
+	}
 	return result;
 }
 

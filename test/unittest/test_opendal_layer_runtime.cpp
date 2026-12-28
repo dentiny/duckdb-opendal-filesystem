@@ -19,7 +19,7 @@ namespace {
 
 class MockHttpService {
 public:
-	enum class Mode { DELAY, RETRY_THEN_SUCCEED, SUCCEED };
+	enum class Mode { DELAY, RETRY_THEN_SUCCEED, SUCCEED, CHANGED };
 
 	MockHttpService(Mode mode_p, idx_t expected_requests_p, std::chrono::milliseconds delay_p = {})
 	    : mode(mode_p), expected_requests(expected_requests_p), delay(delay_p) {
@@ -74,10 +74,20 @@ private:
 				return;
 			}
 			char request[4096];
-			recv(client_fd, request, sizeof(request), 0);
+			const auto received = recv(client_fd, request, sizeof(request), 0);
 			const auto current = ++request_count;
 			if (mode == Mode::DELAY) {
 				std::this_thread::sleep_for(delay);
+			} else if (mode == Mode::CHANGED) {
+				const string headers(request, received > 0 ? static_cast<size_t>(received) : 0);
+				const bool get = headers.compare(0, 4, "GET ") == 0;
+				const bool matched = headers.find("if-match: \"original\"") != string::npos ||
+				                     headers.find("If-Match: \"original\"") != string::npos;
+				const char *reply =
+				    !get ? "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nETag: \"original\"\r\nConnection: close\r\n\r\n"
+				    : matched ? "HTTP/1.1 412 Precondition Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+				              : "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx";
+				send(client_fd, reply, std::strlen(reply), 0);
 			} else {
 				const char *response =
 				    mode == Mode::RETRY_THEN_SUCCEED && current < expected_requests
@@ -122,6 +132,14 @@ TEST_CASE("OpenDAL timeout layer stops a stalled service request", "[opendalfs][
 	const auto elapsed = std::chrono::steady_clock::now() - started;
 	REQUIRE(service.RequestCount() == 1);
 	REQUIRE(elapsed < std::chrono::milliseconds(300));
+}
+
+TEST_CASE("OpenDAL range reads reject a changed HTTP object", "[opendalfs]") {
+	MockHttpService service(MockHttpService::Mode::CHANGED, 4);
+	OpenDALFileSystem fs;
+	auto reader = fs.OpenFile(service.Endpoint() + "/data", FileFlags::FILE_FLAGS_READ);
+	char byte;
+	REQUIRE_THROWS(reader->Read(&byte, 1, 0));
 }
 
 TEST_CASE("OpenDAL retry layer retries temporary service failures", "[opendalfs][layers]") {
