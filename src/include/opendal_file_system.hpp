@@ -8,12 +8,7 @@
 #include "duckdb/common/vector.hpp"
 #include "opendal_open_options.hpp"
 
-// Forward declaration.
-namespace opendal {
-class Operator;
-class Reader;
-class Writer;
-} // namespace opendal
+#include <opendal.hpp>
 
 namespace duckdb {
 
@@ -106,7 +101,8 @@ protected:
 class OpenDALReadHandle : public OpenDALFileHandle {
 public:
 	OpenDALReadHandle(OpenDALFileSystem &fs_p, unique_ptr<opendal::Operator> op_p, string full_path_p, string path_p,
-	                  FileOpenFlags flags_p, FileMetadata metadata_p);
+	                  FileOpenFlags flags_p, FileMetadata metadata_p,
+	                  const opendal::ReaderOptions &reader_options_p = {});
 
 	idx_t Size() const override;
 	FileMetadata Stats() const override;

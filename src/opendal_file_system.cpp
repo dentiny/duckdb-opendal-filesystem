@@ -20,9 +20,14 @@
 namespace duckdb {
 namespace {
 
-FileMetadata ConvertMetadata(const opendal::Metadata &metadata_p) {
+FileMetadata StatObject(opendal::Operator &op_p, const string &path_p,
+                        opendal::ReaderOptions *reader_options_p = nullptr) {
+	const auto metadata_p = op_p.Stat(path_p);
 	FileMetadata result;
 	result.file_size = NumericCast<int64_t>(metadata_p.ContentLength());
+	if (reader_options_p) {
+		reader_options_p->content_length_hint = metadata_p.ContentLength();
+	}
 	result.file_type = metadata_p.IsFile()  ? FileType::FILE_TYPE_REGULAR
 	                   : metadata_p.IsDir() ? FileType::FILE_TYPE_DIR
 	                                        : FileType::FILE_TYPE_INVALID;
@@ -36,6 +41,11 @@ FileMetadata ConvertMetadata(const opendal::Metadata &metadata_p) {
 		result.last_modification_time = Timestamp::FromEpochMicroSeconds(micros);
 	}
 	result.version_tag = metadata_p.Etag().value_or(string());
+	// Weak entity tags cannot satisfy an HTTP If-Match comparison.
+	if (reader_options_p && !result.version_tag.empty() && result.version_tag.compare(0, 2, "W/") != 0 &&
+	    result.version_tag != "*" && op_p.Info().read_with_if_match) {
+		reader_options_p->if_match = result.version_tag;
+	}
 	return result;
 }
 
@@ -127,6 +137,17 @@ unique_ptr<FileHandle> OpenDALFileSystem::OpenFile(const string &path_p, FileOpe
 	}
 
 	const bool exists = op->Exists(parsed_path.path);
+	if (flags_p.ExclusiveCreate()) {
+		if (exists) {
+			if (flags_p.ReturnNullIfExists()) {
+				return nullptr;
+			}
+			throw IOException("OpenDAL object already exists: %s", path_p);
+		}
+		if (!op->Info().write_with_if_not_exists) {
+			throw NotImplementedException("OpenDAL backend does not support exclusive creation");
+		}
+	}
 	if (!exists && !options.create) {
 		if (flags_p.ReturnNullIfNotExists()) {
 			return nullptr;
@@ -134,9 +155,10 @@ unique_ptr<FileHandle> OpenDALFileSystem::OpenFile(const string &path_p, FileOpe
 		throw IOException("OpenDAL object does not exist: %s", path_p);
 	}
 	if (options.read) {
-		const auto metadata = op->Stat(parsed_path.path);
+		opendal::ReaderOptions reader_options;
+		auto metadata = StatObject(*op, parsed_path.path, &reader_options);
 		return make_uniq<OpenDALReadHandle>(*this, std::move(op), path_p, std::move(parsed_path.path), flags_p,
-		                                    ConvertMetadata(metadata));
+		                                    std::move(metadata), reader_options);
 	}
 	return make_uniq<OpenDALWriteHandle>(*this, std::move(op), path_p, std::move(parsed_path.path), flags_p,
 	                                     !exists || options.truncate);
@@ -245,7 +267,19 @@ bool OpenDALFileSystem::DirectoryExists(const string &path_p, optional_ptr<FileO
 		return false;
 	}
 	auto op = CreateOperator(path_p, parsed_path, opener_p);
-	return op->Stat(parsed_path.path).IsDir();
+	auto &path = parsed_path.path;
+	if (path.empty()) {
+		return false;
+	}
+	if (path.back() != '/') {
+		path += '/';
+	}
+	// Some object stores return a synthetic directory for every prefix.
+	if (!op->GetHints().dir_stat && op->Info().list) {
+		auto entries = op->GetLister(path);
+		return entries.Next().has_value();
+	}
+	return op->Exists(path) && op->Stat(path).IsDir();
 }
 
 bool OpenDALFileSystem::ListFiles(const string &path_p, const std::function<void(const string &, bool)> &callback_p,
@@ -255,9 +289,9 @@ bool OpenDALFileSystem::ListFiles(const string &path_p, const std::function<void
 	if (parsed_path.path.empty()) {
 		throw InvalidInputException("OpenDAL directory path must not be empty");
 	}
-	auto entries = op->List(parsed_path.path);
-	for (const auto &entry : entries) {
-		callback_p(entry.path, !entry.path.empty() && entry.path.back() == '/');
+	auto lister = op->GetLister(parsed_path.path);
+	while (auto entry = lister.Next()) {
+		callback_p(entry->path, !entry->path.empty() && entry->path.back() == '/');
 	}
 	return true;
 }
@@ -296,6 +330,19 @@ void OpenDALFileSystem::RemoveDirectory(const string &path_p, optional_ptr<FileO
 	auto op = CreateOperator(path_p, parsed_path, opener_p);
 	if (parsed_path.path.empty()) {
 		throw InvalidInputException("OpenDAL directory path must not be empty");
+	}
+	if (op->Info().delete_with_recursive) {
+		auto &path = parsed_path.path;
+		if (!IsSafeRecursiveRemovePath(path)) {
+			throw InvalidInputException("Unsafe OpenDAL directory path");
+		}
+		if (path.back() != '/') {
+			path += '/';
+		}
+		opendal::DeleteOptions options;
+		options.recursive = true;
+		op->Remove(path, options);
+		return;
 	}
 	op->Remove(parsed_path.path);
 }
@@ -410,7 +457,7 @@ idx_t OpenDALFileHandle::Size() const {
 
 FileMetadata OpenDALFileHandle::Stats() const {
 	EnsureOpen();
-	return ConvertMetadata(op->Stat(path));
+	return StatObject(*op, path);
 }
 
 string OpenDALFileHandle::VersionTag() const {
@@ -426,9 +473,10 @@ void OpenDALFileHandle::Close() {
 }
 
 OpenDALReadHandle::OpenDALReadHandle(OpenDALFileSystem &fs_p, unique_ptr<opendal::Operator> op_p, string full_path_p,
-                                     string path_p, FileOpenFlags flags_p, FileMetadata metadata_p)
+                                     string path_p, FileOpenFlags flags_p, FileMetadata metadata_p,
+                                     const opendal::ReaderOptions &reader_options_p)
     : OpenDALFileHandle(fs_p, std::move(op_p), std::move(full_path_p), std::move(path_p), flags_p),
-      reader(make_uniq<opendal::Reader>(op->GetReader(path))), metadata(std::move(metadata_p)) {
+      reader(make_uniq<opendal::Reader>(op->GetReader(path, reader_options_p))), metadata(std::move(metadata_p)) {
 }
 
 idx_t OpenDALReadHandle::Size() const {
@@ -503,6 +551,13 @@ void OpenDALReadHandle::Close() {
 OpenDALWriteHandle::OpenDALWriteHandle(OpenDALFileSystem &fs_p, unique_ptr<opendal::Operator> op_p, string full_path_p,
                                        string path_p, FileOpenFlags flags_p, bool initialize_empty_p)
     : OpenDALFileHandle(fs_p, std::move(op_p), std::move(full_path_p), std::move(path_p), flags_p) {
+	if (flags_p.ExclusiveCreate()) {
+		// A preliminary empty write would cause our own conditional upload to fail.
+		opendal::WriteOptions options;
+		options.if_not_exists = true;
+		writer = make_uniq<opendal::Writer>(op->GetWriter(path, options));
+		return;
+	}
 	if (initialize_empty_p) {
 		op->Write(path, std::string_view());
 	}
@@ -557,9 +612,9 @@ void OpenDALWriteHandle::Close() {
 	if (closed) {
 		return;
 	}
-	writer->Close();
-	writer.reset();
+	auto pending = std::move(writer);
 	OpenDALFileHandle::Close();
+	pending->Close();
 }
 
 } // namespace duckdb

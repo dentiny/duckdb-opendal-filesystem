@@ -191,6 +191,23 @@ TEST_CASE("OpenDAL filesystem supports concurrent positional reads", "[opendalfs
 	REQUIRE(reader.Tell() == 0);
 }
 
+TEST_CASE("OpenDAL exclusive creation preserves existing objects", "[opendalfs]") {
+	TemporaryDirectory directory;
+	OpenDALFileSystem fs({{"root", directory.Path()}});
+	const auto flags =
+	    FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_FILE_CREATE | FileFlags::FILE_FLAGS_EXCLUSIVE_CREATE;
+	auto writer = fs.OpenFile("fs://exclusive", flags);
+	char value[] = "abc";
+	writer->Write(value, 3);
+	writer->Close();
+	REQUIRE_THROWS(fs.OpenFile("fs://exclusive", flags));
+	REQUIRE(fs.OpenFile("fs://exclusive", flags | FileFlags::FILE_FLAGS_NULL_IF_EXISTS) == nullptr);
+	auto reader = fs.OpenFile("fs://exclusive", FileFlags::FILE_FLAGS_READ);
+	char bytes[3];
+	REQUIRE(reader->Read(bytes, 3) == 3);
+	REQUIRE(string(bytes, 3) == "abc");
+}
+
 TEST_CASE("OpenDAL filesystem rejects invalid paths and closed handles", "[opendalfs]") {
 	OpenDALFileSystem fs;
 	REQUIRE(fs.OpenFile("memory://missing.txt",
@@ -207,6 +224,30 @@ TEST_CASE("OpenDAL filesystem rejects invalid paths and closed handles", "[opend
 	writer->Close();
 	char value[] = "x";
 	REQUIRE_THROWS(writer->Write(value, 1));
+}
+
+TEST_CASE("OpenDAL checks complete path components before recursive removal", "[opendalfs]") {
+	for (auto path : {"", "/", " / ", "/tree", ".", "..", "tree/./child", "tree/..", "tree\\child"}) {
+		REQUIRE_FALSE(IsSafeRecursiveRemovePath(path));
+	}
+	REQUIRE_FALSE(IsSafeRecursiveRemovePath(string("a\0b", 3)));
+	REQUIRE(IsSafeRecursiveRemovePath("tree/.hidden/a..b/"));
+}
+
+TEST_CASE("OpenDAL removes nested files only under the selected directory", "[opendalfs]") {
+	TemporaryDirectory directory;
+	OpenDALFileSystem fs({{"root", directory.Path()}});
+	fs.CreateDirectory("fs://tree/");
+	fs.CreateDirectory("fs://tree/nested/");
+	for (auto path : {"fs://tree/nested/item", "fs://tree-sibling"}) {
+		auto file = fs.OpenFile(path, FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_FILE_CREATE_NEW);
+		file->Close();
+	}
+	REQUIRE_THROWS(fs.RemoveDirectory("fs://./"));
+	REQUIRE_THROWS(fs.RemoveDirectory("fs://tree/../"));
+	fs.RemoveDirectory("fs://tree");
+	REQUIRE_FALSE(fs.FileExists("fs://tree/nested/item"));
+	REQUIRE(fs.FileExists("fs://tree-sibling"));
 }
 
 TEST_CASE("OpenDAL filesystem removes objects from the memory backend", "[opendalfs]") {
@@ -245,6 +286,25 @@ TEST_CASE("OpenDAL filesystem batch remove deletes grouped objects", "[opendalfs
 	REQUIRE(!fs.FileExists("fs://second.txt"));
 }
 
+TEST_CASE("OpenDAL streams directory entries and propagates callback errors", "[opendalfs]") {
+	TemporaryDirectory directory;
+	OpenDALFileSystem fs({{"root", directory.Path()}});
+	fs.CreateDirectory("fs://parent/");
+	fs.CreateDirectory("fs://parent/child/");
+	auto file = fs.OpenFile("fs://parent/item", FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_FILE_CREATE_NEW);
+	file->Close();
+	unordered_map<string, bool> entries;
+	REQUIRE(fs.ListFiles("fs://parent/", [&](const string &path, bool dir) { entries[path] = dir; }));
+	REQUIRE(entries.at("parent/child/"));
+	REQUIRE_FALSE(entries.at("parent/item"));
+	idx_t seen = 0;
+	REQUIRE_THROWS(fs.ListFiles("fs://parent/", [&](const string &, bool) {
+		++seen;
+		throw IOException("stop listing");
+	}));
+	REQUIRE(seen == 1);
+}
+
 TEST_CASE("OpenDAL filesystem creates and lists directories in the memory backend", "[opendalfs]") {
 	OpenDALFileSystem fs;
 
@@ -269,6 +329,19 @@ TEST_CASE("OpenDAL filesystem creates and lists directories in the memory backen
 	REQUIRE_THROWS(fs.RemoveDirectory("directory/"));
 	REQUIRE_THROWS(fs.RemoveDirectory("unknown://directory/"));
 	REQUIRE_THROWS(fs.RemoveDirectory("memory://"));
+}
+
+TEST_CASE("OpenDAL directory checks distinguish files and missing directories", "[opendalfs]") {
+	TemporaryDirectory directory;
+	OpenDALFileSystem fs({{"root", directory.Path()}});
+	REQUIRE_FALSE(fs.DirectoryExists("fs://missing/"));
+	fs.CreateDirectory("fs://empty/");
+	REQUIRE(fs.DirectoryExists("fs://empty"));
+	REQUIRE(fs.DirectoryExists("fs://empty/"));
+	auto file = fs.OpenFile("fs://item", FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_FILE_CREATE_NEW);
+	file->Close();
+	REQUIRE_FALSE(fs.DirectoryExists("fs://item"));
+	REQUIRE_FALSE(fs.DirectoryExists("memory://missing/"));
 }
 
 TEST_CASE("OpenDAL filesystem validates move paths", "[opendalfs]") {
