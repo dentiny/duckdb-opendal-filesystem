@@ -49,6 +49,9 @@ public:
 	bool DirectoryExists(const string &path_p, optional_ptr<FileOpener> opener_p = nullptr) override;
 	bool ListFiles(const string &path_p, const std::function<void(const string &, bool)> &callback_p,
 	               FileOpener *opener_p = nullptr) override;
+	// Clear inherited metadata using a server-side copy within one storage configuration.
+	void CopyFileReplacingMetadata(const string &source_p, const string &target_p,
+	                               optional_ptr<FileOpener> opener_p = nullptr);
 	void MoveFile(const string &source_p, const string &target_p, optional_ptr<FileOpener> opener_p = nullptr) override;
 	void RemoveDirectory(const string &path_p, optional_ptr<FileOpener> opener_p = nullptr) override;
 	void RemoveFile(const string &path_p, optional_ptr<FileOpener> opener_p = nullptr) override;

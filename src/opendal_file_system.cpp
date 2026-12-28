@@ -259,6 +259,28 @@ bool OpenDALFileSystem::ListFiles(const string &path_p, const std::function<void
 	return true;
 }
 
+void OpenDALFileSystem::CopyFileReplacingMetadata(const string &source_p, const string &target_p,
+                                                  optional_ptr<FileOpener> opener_p) {
+	OpenDALPath source;
+	OpenDALPath target;
+	if (!OpenDALPath::TryParse(source_p, source) || !OpenDALPath::TryParse(target_p, target) || source.path.empty() ||
+	    target.path.empty() || source.path.back() == '/' || target.path.back() == '/') {
+		throw InvalidInputException("OpenDAL metadata replacement requires two object paths");
+	}
+	auto config = CreateOperatorConfig(source_p, source, opener_p);
+	if (source.scheme != target.scheme || config != CreateOperatorConfig(target_p, target, opener_p)) {
+		throw InvalidInputException("OpenDAL metadata replacement requires a single storage configuration");
+	}
+	opendal::Operator op(source.scheme, config, OpenDALLayerOptions::FromSettings(opener_p).ToOperatorOptions());
+	const auto capability = op.Info();
+	if (!capability.copy || !capability.copy_with_replace_metadata) {
+		throw NotImplementedException("OpenDAL backend does not support replacing metadata during copy");
+	}
+	opendal::CopyOptions options;
+	options.replace_metadata = true;
+	op.Copy(source.path, target.path, options);
+}
+
 void OpenDALFileSystem::MoveFile(const string &source_p, const string &target_p, optional_ptr<FileOpener> opener_p) {
 	OpenDALPath source;
 	OpenDALPath target;

@@ -11,6 +11,14 @@
 
 namespace duckdb {
 
+TEST_CASE("OpenDAL metadata replacement rejects unrelated stores and unsupported copies", "[opendalfs]") {
+	OpenDALFileSystem fs;
+	REQUIRE_THROWS_AS(fs.CopyFileReplacingMetadata("s3://one/key", "s3://two/key"), InvalidInputException);
+	REQUIRE_THROWS_AS(fs.CopyFileReplacingMetadata("memory://a", "fs://b"), InvalidInputException);
+	REQUIRE_THROWS_AS(fs.CopyFileReplacingMetadata("memory://a", "memory://"), InvalidInputException);
+	REQUIRE_THROWS_AS(fs.CopyFileReplacingMetadata("memory://a", "memory://b"), NotImplementedException);
+}
+
 TEST_CASE("OpenDAL filesystem handles registered prefixes only", "[opendalfs]") {
 	OpenDALFileSystem fs;
 
