@@ -20,7 +20,9 @@
 namespace duckdb {
 namespace {
 
-FileMetadata ConvertMetadata(const opendal::Metadata &metadata_p) {
+FileMetadata StatObject(opendal::Operator &op_p, const string &path_p,
+                        opendal::ReaderOptions *reader_options_p = nullptr) {
+	const auto metadata_p = op_p.Stat(path_p);
 	FileMetadata result;
 	result.file_size = NumericCast<int64_t>(metadata_p.ContentLength());
 	result.file_type = metadata_p.IsFile()  ? FileType::FILE_TYPE_REGULAR
@@ -33,6 +35,11 @@ FileMetadata ConvertMetadata(const opendal::Metadata &metadata_p) {
 		result.last_modification_time = Timestamp::FromEpochMicroSeconds(micros);
 	}
 	result.version_tag = metadata_p.Etag().value_or(string());
+	// Weak entity tags cannot satisfy an HTTP If-Match comparison.
+	if (reader_options_p && !result.version_tag.empty() && result.version_tag.compare(0, 2, "W/") != 0 &&
+	    result.version_tag != "*" && op_p.Info().read_with_if_match) {
+		reader_options_p->if_match = result.version_tag;
+	}
 	return result;
 }
 
@@ -131,9 +138,10 @@ unique_ptr<FileHandle> OpenDALFileSystem::OpenFile(const string &path_p, FileOpe
 		throw IOException("OpenDAL object does not exist: %s", path_p);
 	}
 	if (options.read) {
-		const auto metadata = op->Stat(parsed_path.path);
+		opendal::ReaderOptions reader_options;
+		auto metadata = StatObject(*op, parsed_path.path, &reader_options);
 		return make_uniq<OpenDALReadHandle>(*this, std::move(op), path_p, std::move(parsed_path.path), flags_p,
-		                                    ConvertMetadata(metadata));
+		                                    std::move(metadata), reader_options);
 	}
 	return make_uniq<OpenDALWriteHandle>(*this, std::move(op), path_p, std::move(parsed_path.path), flags_p,
 	                                     !exists || options.truncate);
@@ -407,7 +415,7 @@ idx_t OpenDALFileHandle::Size() const {
 
 FileMetadata OpenDALFileHandle::Stats() const {
 	EnsureOpen();
-	return ConvertMetadata(op->Stat(path));
+	return StatObject(*op, path);
 }
 
 string OpenDALFileHandle::VersionTag() const {
@@ -423,9 +431,10 @@ void OpenDALFileHandle::Close() {
 }
 
 OpenDALReadHandle::OpenDALReadHandle(OpenDALFileSystem &fs_p, unique_ptr<opendal::Operator> op_p, string full_path_p,
-                                     string path_p, FileOpenFlags flags_p, FileMetadata metadata_p)
+                                     string path_p, FileOpenFlags flags_p, FileMetadata metadata_p,
+                                     const opendal::ReaderOptions &reader_options_p)
     : OpenDALFileHandle(fs_p, std::move(op_p), std::move(full_path_p), std::move(path_p), flags_p),
-      reader(make_uniq<opendal::Reader>(op->GetReader(path))), metadata(std::move(metadata_p)) {
+      reader(make_uniq<opendal::Reader>(op->GetReader(path, reader_options_p))), metadata(std::move(metadata_p)) {
 }
 
 idx_t OpenDALReadHandle::Size() const {
