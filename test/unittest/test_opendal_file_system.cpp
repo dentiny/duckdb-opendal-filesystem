@@ -209,6 +209,14 @@ TEST_CASE("OpenDAL filesystem rejects invalid paths and closed handles", "[opend
 	REQUIRE_THROWS(writer->Write(value, 1));
 }
 
+TEST_CASE("OpenDAL checks complete path components before recursive removal", "[opendalfs]") {
+	for (auto path : {"", "/", " / ", "/tree", ".", "..", "tree/./child", "tree/..", "tree\\child"}) {
+		REQUIRE_FALSE(IsSafeRecursiveRemovePath(path));
+	}
+	REQUIRE_FALSE(IsSafeRecursiveRemovePath(string("a\0b", 3)));
+	REQUIRE(IsSafeRecursiveRemovePath("tree/.hidden/a..b/"));
+}
+
 TEST_CASE("OpenDAL removes nested files only under the selected directory", "[opendalfs]") {
 	TemporaryDirectory directory;
 	OpenDALFileSystem fs({{"root", directory.Path()}});

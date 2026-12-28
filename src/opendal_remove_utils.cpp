@@ -1,6 +1,7 @@
 #include "opendal_remove_utils.hpp"
 
 #include "duckdb/common/exception.hpp"
+#include "duckdb/common/string_util.hpp"
 #include "opendal_path.hpp"
 
 #include <algorithm>
@@ -33,6 +34,21 @@ string CreateRemoveGroupKey(const string &scheme_p, const unordered_map<string, 
 }
 
 } // namespace
+
+bool IsSafeRecursiveRemovePath(const string &path) {
+	if (path.empty() || path.front() == '/' || path.find_first_not_of(" /\t\r\n") == string::npos) {
+		return false;
+	}
+	if (path.find('\\') != string::npos || path.find('\0') != string::npos) {
+		return false;
+	}
+	for (const auto &part : StringUtil::Split(path, '/')) {
+		if (part == "." || part == "..") {
+			return false;
+		}
+	}
+	return true;
+}
 
 vector<OpenDALRemoveGroup> GroupOpenDALRemovePaths(const vector<string> &paths_p,
                                                    const OpenDALOperatorConfigProvider &config_provider_p) {

@@ -18,6 +18,8 @@ struct OpenDALRemoveGroup {
 
 using OpenDALOperatorConfigProvider = std::function<unordered_map<string, string>(const string &, const OpenDALPath &)>;
 
+bool IsSafeRecursiveRemovePath(const string &path);
+
 vector<OpenDALRemoveGroup> GroupOpenDALRemovePaths(const vector<string> &paths_p,
                                                    const OpenDALOperatorConfigProvider &config_provider_p);
 
