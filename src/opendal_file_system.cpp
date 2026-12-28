@@ -32,6 +32,17 @@ FileMetadata ConvertMetadata(const opendal::Metadata &metadata_p) {
 		        .count();
 		result.last_modification_time = Timestamp::FromEpochMicroSeconds(micros);
 	}
+	if (const auto &metadata = metadata_p.UserMetadata()) {
+		vector<Value> keys;
+		vector<Value> values;
+		for (const auto &entry : *metadata) {
+			keys.emplace_back(entry.first);
+			values.emplace_back(entry.second);
+		}
+		result.extended_file_info.emplace(
+		    "opendal_user_metadata",
+		    Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, std::move(keys), std::move(values)));
+	}
 	result.version_tag = metadata_p.Etag().value_or(string());
 	return result;
 }

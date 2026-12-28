@@ -33,6 +33,16 @@ FORCE INSTALL duckdb_opendalfs FROM community;
 LOAD duckdb_opendalfs;
 ```
 
+## Object user metadata
+
+`opendal_user_metadata(uri)` returns the object's user metadata as a `MAP(VARCHAR, VARCHAR)`.
+It returns `NULL` for a missing object or an absent field. The URI must be handled by the OpenDAL filesystem
+for this field to be populated.
+
+```sql
+SELECT opendal_user_metadata('s3://analytics/events.parquet');
+```
+
 ## Performance
 
 For high-throughput remote scans, use this extension together with the

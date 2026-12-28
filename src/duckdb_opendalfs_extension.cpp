@@ -35,6 +35,25 @@ void ValidateIOTimeout(ClientContext &, SetScope, Value &parameter_p) {
 	ValidatePositiveMilliseconds(Identifier(OPENDAL_IO_TIMEOUT), parameter_p);
 }
 
+void OpenDALUserMetadata(DataChunk &input, ExpressionState &state, Vector &result) {
+	auto &fs = FileSystem::GetFileSystem(state.GetContext());
+	for (idx_t row = 0; row < input.size(); ++row) {
+		const auto uri = input.GetValue(0, row);
+		if (!uri.IsNull()) {
+			const auto stats = fs.GetStatsIfExists(OpenFileInfo(uri.GetValue<string>()));
+			if (stats) {
+				const auto &fields = stats->extended_file_info;
+				const auto field = fields.find("opendal_user_metadata");
+				if (field != fields.end()) {
+					result.SetValue(row, field->second);
+					continue;
+				}
+			}
+		}
+		result.SetValue(row, Value(result.GetType()));
+	}
+}
+
 void ValidateRetryMaxTimes(ClientContext &, SetScope, Value &parameter_p) {
 	const auto value = parameter_p.GetValue<uint64_t>();
 	if (value == 0) {
@@ -65,6 +84,13 @@ void LoadInternal(ExtensionLoader &loader) {
 
 	auto &instance = loader.GetDatabaseInstance();
 	auto &config = DBConfig::GetConfig(instance);
+
+	ScalarFunction user_metadata("opendal_user_metadata", vector<LogicalType> {LogicalType::VARCHAR},
+	                             LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR), OpenDALUserMetadata);
+	user_metadata.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
+	user_metadata.SetVolatile();
+	user_metadata.SetFallible();
+	loader.RegisterFunction(user_metadata);
 
 	// Timeout layer settings.
 	config.AddExtensionOption(Identifier(OPENDAL_TIMEOUT_LAYER_ENABLED),

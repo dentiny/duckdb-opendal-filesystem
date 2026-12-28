@@ -1,0 +1,12 @@
+# name: test/sql/opendal_user_metadata.test
+# description: Check opendal_user_metadata result type and missing values
+# group: [sql]
+
+require duckdb_opendalfs
+
+query TII
+SELECT typeof(opendal_user_metadata(NULL)),
+       opendal_user_metadata(NULL) IS NULL,
+       opendal_user_metadata('memory://missing') IS NULL;
+----
+MAP(VARCHAR, VARCHAR)	true	true
