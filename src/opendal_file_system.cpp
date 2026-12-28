@@ -328,6 +328,19 @@ void OpenDALFileSystem::RemoveDirectory(const string &path_p, optional_ptr<FileO
 	if (parsed_path.path.empty()) {
 		throw InvalidInputException("OpenDAL directory path must not be empty");
 	}
+	if (op->Info().delete_with_recursive) {
+		auto &path = parsed_path.path;
+		if (!IsSafeRecursiveRemovePath(path)) {
+			throw InvalidInputException("Unsafe OpenDAL directory path");
+		}
+		if (path.back() != '/') {
+			path += '/';
+		}
+		opendal::DeleteOptions options;
+		options.recursive = true;
+		op->Remove(path, options);
+		return;
+	}
 	op->Remove(parsed_path.path);
 }
 
