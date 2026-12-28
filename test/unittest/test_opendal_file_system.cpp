@@ -393,7 +393,10 @@ TEST_CASE("OpenDAL globs match path components and prune unrelated directories",
 	REQUIRE(glob("fs://data/star%2A*.txt") == vector<string> {"fs://data/star%2A.txt"});
 	REQUIRE(glob("fs://data/**/a.parquet") == vector<string> {"fs://data/a.parquet"});
 	REQUIRE(glob("fs://data/**/nested/*.parquet") == vector<string> {"fs://data/nested/c.parquet"});
-	REQUIRE(glob("fs://data/**/").size() == 2);
+	REQUIRE(glob("fs://data/**/") == vector<string> {"fs://data/nested/", "fs://data/nested/deep/"});
+	REQUIRE(glob("fs://data/**/**/**/?.parquet") == glob("fs://data/**/?.parquet"));
+	REQUIRE(glob("fs://data/**/*/**/*.parquet") ==
+	        vector<string> {"fs://data/nested/c.parquet", "fs://data/nested/deep/d.parquet"});
 	REQUIRE(glob("https://example.com/data?token=abc*") == vector<string> {"https://example.com/data?token=abc*"});
 	REQUIRE_THROWS(fs.Glob("github://org/*/path/*.csv"));
 	REQUIRE_THROWS(fs.Glob("s3://bucket*/data/*.parquet"));

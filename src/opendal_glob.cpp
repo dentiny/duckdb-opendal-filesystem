@@ -3,10 +3,11 @@
 
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/string_util.hpp"
+#include "duckdb/common/unordered_set.hpp"
 #include "duckdb/function/scalar/string_common.hpp"
 
+#include <algorithm>
 #include <cctype>
-#include <set>
 #include <string_view>
 #include <utility>
 
@@ -38,11 +39,17 @@ string DecodeGlobPattern(const string &pattern) {
 	return result;
 }
 
+void AddPosition(vector<idx_t> &positions, idx_t pos) {
+	if (std::find(positions.begin(), positions.end(), pos) == positions.end()) {
+		positions.push_back(pos);
+	}
+}
+
 struct GlobDirectory {
 	string prefix;
 	// A recursive wildcard can match zero or more directories. Keep all possible
 	// pattern positions together so each directory needs only one listing.
-	std::set<idx_t> positions;
+	vector<idx_t> positions;
 };
 
 vector<OpenFileInfo> ExpandGlob(opendal::Operator &op, const string &uri_prefix, const string &prefix,
@@ -50,14 +57,15 @@ vector<OpenFileInfo> ExpandGlob(opendal::Operator &op, const string &uri_prefix,
 	const bool directories_only = pattern.back() == '/';
 	const auto parts = StringUtil::Split(pattern, '/');
 	vector<GlobDirectory> pending {{prefix, {0}}};
-	std::set<string> matches;
+	unordered_set<string> matches;
 	while (!pending.empty()) {
 		auto current = std::move(pending.back());
 		pending.pop_back();
-		// Include the zero-directory alternative, including adjacent ** components.
-		for (auto pos : current.positions) {
+		// Visit appended positions too: each adjacent ** can match zero directories.
+		for (idx_t i = 0; i < current.positions.size(); ++i) {
+			const auto pos = current.positions[i];
 			if (parts[pos] == "**" && pos + 1 < parts.size()) {
-				current.positions.insert(pos + 1);
+				AddPosition(current.positions, pos + 1);
 			}
 		}
 		auto lister = op.GetLister(current.prefix);
@@ -72,7 +80,7 @@ vector<OpenFileInfo> ExpandGlob(opendal::Operator &op, const string &uri_prefix,
 			if (name.empty() || name == "." || name == ".." || name.find('/') != string::npos) {
 				continue;
 			}
-			std::set<idx_t> next;
+			vector<idx_t> next;
 			for (auto pos : current.positions) {
 				const auto &part = parts[pos];
 				const bool recursive = part == "**";
@@ -84,7 +92,7 @@ vector<OpenFileInfo> ExpandGlob(opendal::Operator &op, const string &uri_prefix,
 					matches.insert(uri_prefix + StringUtil::URLEncode(key.substr(prefix.size()), false));
 				}
 				if (directory && (recursive || !last)) {
-					next.insert(recursive ? pos : pos + 1);
+					AddPosition(next, recursive ? pos : pos + 1);
 				}
 			}
 			if (!next.empty()) {
@@ -92,11 +100,8 @@ vector<OpenFileInfo> ExpandGlob(opendal::Operator &op, const string &uri_prefix,
 			}
 		}
 	}
-	vector<OpenFileInfo> result;
-	result.reserve(matches.size());
-	for (const auto &match : matches) {
-		result.emplace_back(match);
-	}
+	vector<OpenFileInfo> result(matches.begin(), matches.end());
+	std::sort(result.begin(), result.end());
 	return result;
 }
 
