@@ -209,6 +209,22 @@ TEST_CASE("OpenDAL filesystem rejects invalid paths and closed handles", "[opend
 	REQUIRE_THROWS(writer->Write(value, 1));
 }
 
+TEST_CASE("OpenDAL removes nested files only under the selected directory", "[opendalfs]") {
+	TemporaryDirectory directory;
+	OpenDALFileSystem fs({{"root", directory.Path()}});
+	fs.CreateDirectory("fs://tree/");
+	fs.CreateDirectory("fs://tree/nested/");
+	for (auto path : {"fs://tree/nested/item", "fs://tree-sibling"}) {
+		auto file = fs.OpenFile(path, FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_FILE_CREATE_NEW);
+		file->Close();
+	}
+	REQUIRE_THROWS(fs.RemoveDirectory("fs://./"));
+	REQUIRE_THROWS(fs.RemoveDirectory("fs://tree/../"));
+	fs.RemoveDirectory("fs://tree");
+	REQUIRE_FALSE(fs.FileExists("fs://tree/nested/item"));
+	REQUIRE(fs.FileExists("fs://tree-sibling"));
+}
+
 TEST_CASE("OpenDAL filesystem removes objects from the memory backend", "[opendalfs]") {
 	OpenDALFileSystem fs;
 
