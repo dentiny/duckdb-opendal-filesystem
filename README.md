@@ -26,6 +26,16 @@ SELECT * FROM read_parquet('s3://analytics/events.parquet');
 Paths with unknown schemes and local paths are not claimed by this extension; DuckDB can route those paths to another
 registered filesystem.
 
+Storage backends that support listing also support `*`, `?`, character classes such as `[ab]`, and recursive `**`
+path components. Wildcards apply to object paths, not bucket names or other storage configuration:
+
+```sql
+SELECT * FROM read_parquet('s3://analytics/events/**/*.parquet');
+```
+
+Globs use streaming directory listings and only descend into matching directories. HTTP URLs do not support globbing.
+Matched paths are returned in sorted order with special characters percent-encoded.
+
 ## How to use extension
 
 ```sh

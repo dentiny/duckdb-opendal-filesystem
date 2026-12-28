@@ -36,4 +36,20 @@ SELECT info.type, info.content_length > 0, info.etag IS NOT NULL, info.last_modi
 file	true	true	true
 
 statement ok
+COPY (SELECT 1 AS value) TO 's3://test/glob/first.csv' (HEADER);
+
+statement ok
+COPY (SELECT 2 AS value) TO 's3://test/glob/nested/second.csv' (HEADER);
+
+query I
+SELECT SUM(value) FROM read_csv_auto('s3://test/glob/**/*.csv');
+----
+3
+
+query I
+SELECT SUM(value) FROM read_csv_auto('s3://test/glob/*.csv');
+----
+1
+
+statement ok
 DROP SECRET minio_secret;
