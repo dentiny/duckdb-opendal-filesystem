@@ -19,7 +19,7 @@ namespace {
 
 class MockHttpService {
 public:
-	enum class Mode { DELAY, RETRY_THEN_SUCCEED, SUCCEED, CHANGED };
+	enum class Mode { DELAY, RETRY_THEN_SUCCEED, SUCCEED, CHANGED, MISSING, FORBIDDEN };
 
 	MockHttpService(Mode mode_p, idx_t expected_requests_p, std::chrono::milliseconds delay_p = {})
 	    : mode(mode_p), expected_requests(expected_requests_p), delay(delay_p) {
@@ -78,6 +78,11 @@ private:
 			const auto current = ++request_count;
 			if (mode == Mode::DELAY) {
 				std::this_thread::sleep_for(delay);
+			} else if (mode == Mode::MISSING || mode == Mode::FORBIDDEN) {
+				const char *reply = mode == Mode::MISSING
+				                        ? "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+				                        : "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+				send(client_fd, reply, std::strlen(reply), 0);
 			} else if (mode == Mode::CHANGED) {
 				const string headers(request, received > 0 ? static_cast<size_t>(received) : 0);
 				const bool get = headers.compare(0, 4, "GET ") == 0;
@@ -145,8 +150,26 @@ TEST_CASE("OpenDAL reader reuses a known empty file size without another HEAD", 
 	auto reader = fs.OpenFile(service.Endpoint() + "/empty", FileFlags::FILE_FLAGS_READ);
 	char byte;
 	REQUIRE(reader->Read(&byte, 1) == 0);
-	// Exists and Stat each issue one HEAD. GetReader must not issue a third.
-	REQUIRE(service.RequestCount() == 2);
+	REQUIRE(service.RequestCount() == 1);
+}
+
+TEST_CASE("OpenDAL nullable opens reuse the first stat and only suppress missing objects", "[opendalfs]") {
+	OpenDALFileSystem fs;
+	const auto flags = FileFlags::FILE_FLAGS_READ | FileFlags::FILE_FLAGS_NULL_IF_NOT_EXISTS;
+	MockHttpService present(MockHttpService::Mode::SUCCEED, 3);
+	auto handle = fs.OpenFile(present.Endpoint() + "/present", flags);
+	REQUIRE(handle != nullptr);
+	REQUIRE(handle->GetFileSize() == 0);
+	REQUIRE(present.RequestCount() == 1);
+
+	MockHttpService missing(MockHttpService::Mode::MISSING, 3);
+	REQUIRE(fs.OpenFile(missing.Endpoint() + "/missing", flags) == nullptr);
+	REQUIRE(missing.RequestCount() == 1);
+	REQUIRE_THROWS(fs.OpenFile(missing.Endpoint() + "/missing", FileFlags::FILE_FLAGS_READ));
+	REQUIRE(missing.RequestCount() == 2);
+
+	MockHttpService denied(MockHttpService::Mode::FORBIDDEN, 2);
+	REQUIRE_THROWS(fs.OpenFile(denied.Endpoint() + "/private", flags));
 }
 
 TEST_CASE("OpenDAL timeout layer stops a stalled service request", "[opendalfs][layers]") {
@@ -166,7 +189,9 @@ TEST_CASE("OpenDAL range reads reject a changed HTTP object", "[opendalfs]") {
 	OpenDALFileSystem fs;
 	auto reader = fs.OpenFile(service.Endpoint() + "/data", FileFlags::FILE_FLAGS_READ);
 	char byte;
+	REQUIRE(service.RequestCount() == 1);
 	REQUIRE_THROWS(reader->Read(&byte, 1, 0));
+	REQUIRE(service.RequestCount() == 2);
 }
 
 TEST_CASE("OpenDAL retry layer retries temporary service failures", "[opendalfs][layers]") {

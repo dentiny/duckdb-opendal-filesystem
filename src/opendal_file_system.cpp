@@ -66,15 +66,15 @@ FileMetadata ConvertMetadata(const opendal::Metadata &metadata_p) {
 	return result;
 }
 
-FileMetadata StatObject(opendal::Operator &op_p, const string &path_p, opendal::ReaderOptions &reader_options) {
-	auto result = ConvertMetadata(op_p.Stat(path_p));
-	reader_options.content_length_hint = NumericCast<uint64_t>(result.file_size);
+opendal::ReaderOptions GetReaderOptions(opendal::Operator &op, const FileMetadata &metadata) {
+	opendal::ReaderOptions options;
+	options.content_length_hint = NumericCast<uint64_t>(metadata.file_size);
 	// Weak entity tags cannot satisfy an HTTP If-Match comparison.
-	if (!result.version_tag.empty() && result.version_tag.compare(0, 2, "W/") != 0 && result.version_tag != "*" &&
-	    op_p.Info().read_with_if_match) {
-		reader_options.if_match = result.version_tag;
+	const auto &tag = metadata.version_tag;
+	if (!tag.empty() && tag.compare(0, 2, "W/") != 0 && tag != "*" && op.Info().read_with_if_match) {
+		options.if_match = tag;
 	}
-	return result;
+	return options;
 }
 
 idx_t ReadFromOpenDAL(opendal::Reader &reader_p, void *buffer_p, idx_t size_p) {
@@ -188,7 +188,9 @@ unique_ptr<FileHandle> OpenDALFileSystem::OpenFile(const string &path_p, FileOpe
 		throw InvalidInputException("OpenDAL object path must not be empty");
 	}
 
-	const bool exists = op->Exists(parsed_path.path);
+	// Exists performs a stat internally. Keep that metadata for the read handle.
+	const auto read_metadata = options.read ? TryStat(*op, parsed_path.path) : nullopt;
+	const bool exists = options.read ? read_metadata.has_value() : op->Exists(parsed_path.path);
 	if (flags_p.ExclusiveCreate()) {
 		if (exists) {
 			if (flags_p.ReturnNullIfExists()) {
@@ -206,9 +208,9 @@ unique_ptr<FileHandle> OpenDALFileSystem::OpenFile(const string &path_p, FileOpe
 		}
 		throw IOException("OpenDAL object does not exist: %s", path_p);
 	}
-	if (options.read) {
-		opendal::ReaderOptions reader_options;
-		auto metadata = StatObject(*op, parsed_path.path, reader_options);
+	if (read_metadata) {
+		auto metadata = ConvertMetadata(*read_metadata);
+		const auto reader_options = GetReaderOptions(*op, metadata);
 		return make_uniq<OpenDALReadHandle>(*this, std::move(op), path_p, std::move(parsed_path.path), flags_p,
 		                                    std::move(metadata), reader_options);
 	}
@@ -344,7 +346,8 @@ bool OpenDALFileSystem::DirectoryExists(const string &path_p, optional_ptr<FileO
 		auto entries = op->GetLister(path);
 		return entries.Next().has_value();
 	}
-	return op->Exists(path) && op->Stat(path).IsDir();
+	const auto metadata = TryStat(*op, path);
+	return metadata && metadata->IsDir();
 }
 
 bool OpenDALFileSystem::ListFiles(const string &path_p, const std::function<void(const string &, bool)> &callback_p,
