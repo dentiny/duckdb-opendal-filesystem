@@ -264,7 +264,19 @@ bool OpenDALFileSystem::DirectoryExists(const string &path_p, optional_ptr<FileO
 		return false;
 	}
 	auto op = CreateOperator(path_p, parsed_path, opener_p);
-	return op->Stat(parsed_path.path).IsDir();
+	auto &path = parsed_path.path;
+	if (path.empty()) {
+		return false;
+	}
+	if (path.back() != '/') {
+		path += '/';
+	}
+	// Some object stores return a synthetic directory for every prefix.
+	if (!op->GetHints().dir_stat && op->Info().list) {
+		auto entries = op->GetLister(path);
+		return entries.Next().has_value();
+	}
+	return op->Exists(path) && op->Stat(path).IsDir();
 }
 
 bool OpenDALFileSystem::ListFiles(const string &path_p, const std::function<void(const string &, bool)> &callback_p,

@@ -307,6 +307,19 @@ TEST_CASE("OpenDAL filesystem creates and lists directories in the memory backen
 	REQUIRE_THROWS(fs.RemoveDirectory("memory://"));
 }
 
+TEST_CASE("OpenDAL directory checks distinguish files and missing directories", "[opendalfs]") {
+	TemporaryDirectory directory;
+	OpenDALFileSystem fs({{"root", directory.Path()}});
+	REQUIRE_FALSE(fs.DirectoryExists("fs://missing/"));
+	fs.CreateDirectory("fs://empty/");
+	REQUIRE(fs.DirectoryExists("fs://empty"));
+	REQUIRE(fs.DirectoryExists("fs://empty/"));
+	auto file = fs.OpenFile("fs://item", FileFlags::FILE_FLAGS_WRITE | FileFlags::FILE_FLAGS_FILE_CREATE_NEW);
+	file->Close();
+	REQUIRE_FALSE(fs.DirectoryExists("fs://item"));
+	REQUIRE_FALSE(fs.DirectoryExists("memory://missing/"));
+}
+
 TEST_CASE("OpenDAL filesystem validates move paths", "[opendalfs]") {
 	OpenDALFileSystem fs;
 
