@@ -243,6 +243,9 @@ bool OpenDALFileSystem::DirectoryExists(const string &path_p, optional_ptr<FileO
 	}
 	auto op = CreateOperator(path_p, parsed_path, opener_p);
 	auto &path = parsed_path.path;
+	if (path.empty()) {
+		return false;
+	}
 	if (path.back() != '/') {
 		path += '/';
 	}
