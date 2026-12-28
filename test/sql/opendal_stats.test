@@ -1,0 +1,17 @@
+# name: test/sql/opendal_stats.test
+# description: OpenDAL stat result shape and missing objects
+# group: [sql]
+
+require duckdb_opendalfs
+
+query II
+SELECT opendal_stats(NULL) IS NULL, opendal_stats('memory://missing') IS NULL;
+----
+true	true
+
+query TTTTT
+WITH objects AS MATERIALIZED (SELECT opendal_stats(NULL) AS info)
+SELECT typeof(info.content_length), typeof(info.content_language), typeof(info.is_current),
+       typeof(info.user_metadata), typeof(info.etag) FROM objects;
+----
+UBIGINT	VARCHAR	BOOLEAN	MAP(VARCHAR, VARCHAR)	VARCHAR

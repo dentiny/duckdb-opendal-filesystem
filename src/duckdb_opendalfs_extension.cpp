@@ -60,8 +60,36 @@ void ValidateRetryMaxDelay(ClientContext &, SetScope, Value &parameter_p) {
 	ValidatePositiveMilliseconds(Identifier(OPENDAL_RETRY_MAX_DELAY), parameter_p);
 }
 
+void OpenDALStats(DataChunk &input, ExpressionState &state, Vector &result) {
+	auto &fs = FileSystem::GetFileSystem(state.GetContext());
+	const Value missing(result.GetType());
+	for (idx_t row = 0; row < input.size(); ++row) {
+		const auto uri = input.GetValue(0, row);
+		if (uri.IsNull()) {
+			result.SetValue(row, missing);
+			continue;
+		}
+		const auto stats = fs.GetStatsIfExists(OpenFileInfo(uri.GetValue<string>()));
+		if (!stats) {
+			result.SetValue(row, missing);
+			continue;
+		}
+		const auto &fields = stats->extended_file_info;
+		const auto field = fields.find("opendal_stats");
+		result.SetValue(row, field == fields.end() ? missing : field->second);
+	}
+}
+
 void LoadInternal(ExtensionLoader &loader) {
 	RegisterOpenDALSecrets(loader);
+
+	// Derive the return type from the same typed fields used to construct each row.
+	ScalarFunction stats("opendal_stats", vector<LogicalType> {LogicalType::VARCHAR},
+	                     OpenDALStatsValue(opendal::Metadata {}).type(), OpenDALStats);
+	stats.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
+	stats.SetVolatile();
+	stats.SetFallible();
+	loader.RegisterFunction(stats);
 
 	auto &instance = loader.GetDatabaseInstance();
 	auto &config = DBConfig::GetConfig(instance);

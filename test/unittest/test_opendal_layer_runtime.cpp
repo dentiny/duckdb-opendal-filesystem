@@ -112,6 +112,33 @@ private:
 
 } // namespace
 
+TEST_CASE("OpenDAL metadata lookup issues one HEAD without opening a reader", "[opendalfs][stats]") {
+	MockHttpService service(MockHttpService::Mode::SUCCEED, 3);
+	OpenDALFileSystem fs;
+	const auto stats = fs.GetStatsIfExists(OpenFileInfo(service.Endpoint() + "/empty"));
+	REQUIRE(stats.has_value());
+	REQUIRE(stats->file_size == 0);
+	REQUIRE(stats->extended_file_info.count("opendal_stats") == 1);
+	REQUIRE(service.RequestCount() == 1);
+}
+
+TEST_CASE("OpenDAL stats retain optional fields and a stable result type", "[opendalfs][stats]") {
+	opendal::Metadata metadata;
+	const auto empty = OpenDALStatsValue(metadata);
+	metadata.content_language = "en";
+	metadata.is_current = false;
+	metadata.user_metadata.emplace();
+	metadata.user_metadata->emplace("source", "duckdb");
+	const auto populated = OpenDALStatsValue(metadata);
+	REQUIRE(populated.type() == empty.type());
+	const auto &fields = StructValue::GetChildren(populated);
+	REQUIRE(fields.size() == 14);
+	REQUIRE_FALSE(fields[10].GetValue<bool>());
+	REQUIRE(fields[12].GetValue<string>() == "en");
+	REQUIRE(MapValue::GetChildren(fields[13]).size() == 1);
+	REQUIRE(StructValue::GetChildren(empty)[13].IsNull());
+}
+
 TEST_CASE("OpenDAL reader reuses a known empty file size without another HEAD", "[opendalfs]") {
 	MockHttpService service(MockHttpService::Mode::SUCCEED, 3);
 	OpenDALFileSystem fs;
