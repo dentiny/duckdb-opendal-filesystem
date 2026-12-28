@@ -525,11 +525,7 @@ OpenDALWriteHandle::OpenDALWriteHandle(OpenDALFileSystem &fs_p, unique_ptr<opend
 }
 
 OpenDALWriteHandle::~OpenDALWriteHandle() noexcept {
-	try {
-		Close();
-	} catch (...) {
-		// Explicit Close propagates upload errors. Destructors cannot throw.
-	}
+	Close();
 }
 
 idx_t OpenDALWriteHandle::WriteAt(const void *buffer_p, idx_t size_p, idx_t offset_p) {
