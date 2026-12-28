@@ -29,5 +29,11 @@ SELECT * FROM read_csv_auto('s3://test/secret-test.csv');
 ----
 42	opendal
 
+query TIII
+WITH objects AS MATERIALIZED (SELECT opendal_stats('s3://test/secret-test.csv') AS info)
+SELECT info.type, info.content_length > 0, info.etag IS NOT NULL, info.last_modified IS NOT NULL FROM objects;
+----
+file	true	true	true
+
 statement ok
 DROP SECRET minio_secret;

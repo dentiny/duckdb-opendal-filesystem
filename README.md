@@ -144,15 +144,30 @@ The values above are the defaults. `opendal_retry_max_times` is the maximum numb
 the total number of attempts can therefore be one greater. Because the timeout is applied per attempt, total elapsed
 time can exceed a single timeout interval when retries occur.
 
-## Object content language
+## Object metadata
 
-`opendal_content_language(uri)` returns the object's Content-Language header as a `VARCHAR`.
-It returns `NULL` for a missing object or an absent field. The URI must be handled by the OpenDAL filesystem
-for this field to be populated.
+`opendal_stats(uri)` returns a `STRUCT` from a single OpenDAL stat call per non-null URI.
+It uses DuckDB's filesystem routing and scoped secrets without opening a reader.
+Use a materialized CTE to reuse the result across multiple projections.
 
 ```sql
-SELECT opendal_content_language('s3://analytics/events.parquet');
+WITH objects AS MATERIALIZED (
+    SELECT opendal_stats('s3://analytics/events.parquet') AS info
+)
+SELECT info.* FROM objects;
 ```
+
+| Fields | SQL type |
+| --- | --- |
+| `type` (file, directory or unknown), `etag`, `version`, `cache_control` | `VARCHAR` |
+| `content_type`, `content_encoding`, `content_disposition`, `content_md5`, `content_language` | `VARCHAR` |
+| `content_length` | `UBIGINT` |
+| `last_modified` | `TIMESTAMPTZ` |
+| `is_current`, `is_deleted` | `BOOLEAN` |
+| `user_metadata` | `MAP(VARCHAR, VARCHAR)` |
+
+A null URI, a missing object or a filesystem that returns no OpenDAL metadata gives `NULL`.
+Absent optional fields are individually `NULL`. Permission and other storage errors propagate.
 
 ## Known limitation
 

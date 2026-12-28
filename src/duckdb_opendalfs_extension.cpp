@@ -56,31 +56,40 @@ void ValidateRetryMinDelay(ClientContext &, SetScope, Value &parameter_p) {
 	ValidatePositiveMilliseconds(Identifier(OPENDAL_RETRY_MIN_DELAY), parameter_p);
 }
 
-void OpenDALContentLanguage(DataChunk &input, ExpressionState &state, Vector &result) {
-	auto &fs = FileSystem::GetFileSystem(state.GetContext());
-	for (idx_t row = 0; row < input.size(); ++row) {
-		const auto uri = input.GetValue(0, row);
-		if (!uri.IsNull()) {
-			const auto stats = fs.GetStatsIfExists(OpenFileInfo(uri.GetValue<string>()));
-			if (stats) {
-				const auto &fields = stats->extended_file_info;
-				const auto field = fields.find("opendal_content_language");
-				if (field != fields.end()) {
-					result.SetValue(row, field->second);
-					continue;
-				}
-			}
-		}
-		result.SetValue(row, Value(result.GetType()));
-	}
-}
-
 void ValidateRetryMaxDelay(ClientContext &, SetScope, Value &parameter_p) {
 	ValidatePositiveMilliseconds(Identifier(OPENDAL_RETRY_MAX_DELAY), parameter_p);
 }
 
+void OpenDALStats(DataChunk &input, ExpressionState &state, Vector &result) {
+	auto &fs = FileSystem::GetFileSystem(state.GetContext());
+	const Value missing(result.GetType());
+	for (idx_t row = 0; row < input.size(); ++row) {
+		const auto uri = input.GetValue(0, row);
+		if (uri.IsNull()) {
+			result.SetValue(row, missing);
+			continue;
+		}
+		const auto stats = fs.GetStatsIfExists(OpenFileInfo(uri.GetValue<string>()));
+		if (!stats) {
+			result.SetValue(row, missing);
+			continue;
+		}
+		const auto &fields = stats->extended_file_info;
+		const auto field = fields.find("opendal_stats");
+		result.SetValue(row, field == fields.end() ? missing : field->second);
+	}
+}
+
 void LoadInternal(ExtensionLoader &loader) {
 	RegisterOpenDALSecrets(loader);
+
+	// Derive the return type from the same typed fields used to construct each row.
+	ScalarFunction stats("opendal_stats", vector<LogicalType> {LogicalType::VARCHAR},
+	                     OpenDALStatsValue(opendal::Metadata {}).type(), OpenDALStats);
+	stats.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
+	stats.SetVolatile();
+	stats.SetFallible();
+	loader.RegisterFunction(stats);
 
 	auto &instance = loader.GetDatabaseInstance();
 	auto &config = DBConfig::GetConfig(instance);
@@ -93,13 +102,6 @@ void LoadInternal(ExtensionLoader &loader) {
 	                          Value::UBIGINT(DEFAULT_TIMEOUT_MS), ValidateTimeout);
 	config.AddExtensionOption(Identifier(OPENDAL_IO_TIMEOUT), string(OPENDAL_IO_TIMEOUT_DESCRIPTION),
 	                          LogicalType::UBIGINT, Value::UBIGINT(DEFAULT_IO_TIMEOUT_MS), ValidateIOTimeout);
-
-	ScalarFunction content_language("opendal_content_language", vector<LogicalType> {LogicalType::VARCHAR},
-	                                LogicalType::VARCHAR, OpenDALContentLanguage);
-	content_language.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
-	content_language.SetVolatile();
-	content_language.SetFallible();
-	loader.RegisterFunction(content_language);
 
 	// Retry layer settings.
 	config.AddExtensionOption(Identifier(OPENDAL_RETRY_LAYER_ENABLED), string(OPENDAL_RETRY_LAYER_ENABLED_DESCRIPTION),

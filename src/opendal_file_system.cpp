@@ -20,20 +20,42 @@
 namespace duckdb {
 namespace {
 
-FileMetadata StatObject(opendal::Operator &op_p, const string &path_p,
-                        opendal::ReaderOptions *reader_options_p = nullptr) {
-	const auto metadata_p = op_p.Stat(path_p);
+Value OptionalString(const std::optional<string> &value) {
+	return value ? Value(*value) : Value(LogicalType::VARCHAR);
+}
+
+Value UserMetadata(const opendal::Metadata &metadata) {
+	const auto &entries = metadata.UserMetadata();
+	if (!entries) {
+		return Value(LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR));
+	}
+	vector<Value> keys;
+	vector<Value> values;
+	for (const auto &entry : *entries) {
+		keys.emplace_back(entry.first);
+		values.emplace_back(entry.second);
+	}
+	return Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, std::move(keys), std::move(values));
+}
+
+optional<opendal::Metadata> TryStat(opendal::Operator &op, const string &path) {
+	try {
+		return op.Stat(path);
+	} catch (const std::exception &error) {
+		// The C++ binding documents the error kind as the prefix of what().
+		if (std::string_view(error.what()).rfind("NotFound", 0) == 0) {
+			return nullopt;
+		}
+		throw;
+	}
+}
+
+FileMetadata ConvertMetadata(const opendal::Metadata &metadata_p) {
 	FileMetadata result;
 	result.file_size = NumericCast<int64_t>(metadata_p.ContentLength());
-	if (reader_options_p) {
-		reader_options_p->content_length_hint = metadata_p.ContentLength();
-	}
 	result.file_type = metadata_p.IsFile()  ? FileType::FILE_TYPE_REGULAR
 	                   : metadata_p.IsDir() ? FileType::FILE_TYPE_DIR
 	                                        : FileType::FILE_TYPE_INVALID;
-	if (const auto &language = metadata_p.ContentLanguage()) {
-		result.extended_file_info.emplace("opendal_content_language", Value(*language));
-	}
 	if (metadata_p.LastModified()) {
 		const auto micros =
 		    std::chrono::duration_cast<std::chrono::microseconds>(metadata_p.LastModified()->time_since_epoch())
@@ -41,10 +63,16 @@ FileMetadata StatObject(opendal::Operator &op_p, const string &path_p,
 		result.last_modification_time = Timestamp::FromEpochMicroSeconds(micros);
 	}
 	result.version_tag = metadata_p.Etag().value_or(string());
+	return result;
+}
+
+FileMetadata StatObject(opendal::Operator &op_p, const string &path_p, opendal::ReaderOptions &reader_options) {
+	auto result = ConvertMetadata(op_p.Stat(path_p));
+	reader_options.content_length_hint = NumericCast<uint64_t>(result.file_size);
 	// Weak entity tags cannot satisfy an HTTP If-Match comparison.
-	if (reader_options_p && !result.version_tag.empty() && result.version_tag.compare(0, 2, "W/") != 0 &&
-	    result.version_tag != "*" && op_p.Info().read_with_if_match) {
-		reader_options_p->if_match = result.version_tag;
+	if (!result.version_tag.empty() && result.version_tag.compare(0, 2, "W/") != 0 && result.version_tag != "*" &&
+	    op_p.Info().read_with_if_match) {
+		reader_options.if_match = result.version_tag;
 	}
 	return result;
 }
@@ -80,6 +108,30 @@ idx_t ReadAtFromOpenDAL(opendal::Reader &reader_p, void *buffer_p, idx_t size_p,
 }
 
 } // namespace
+
+Value OpenDALStatsValue(const opendal::Metadata &metadata_p) {
+	const auto mode = metadata_p.IsFile() ? "file" : metadata_p.IsDir() ? "directory" : "unknown";
+	Value modified(LogicalType::TIMESTAMP_TZ);
+	if (const auto &time = metadata_p.LastModified()) {
+		const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(time->time_since_epoch()).count();
+		modified = Value::TIMESTAMPTZ(timestamp_tz_t(micros));
+	}
+	return Value::STRUCT(
+	    {{"type", Value(mode)},
+	     {"content_length", Value::UBIGINT(metadata_p.ContentLength())},
+	     {"cache_control", OptionalString(metadata_p.CacheControl())},
+	     {"content_disposition", OptionalString(metadata_p.ContentDisposition())},
+	     {"content_md5", OptionalString(metadata_p.ContentMd5())},
+	     {"content_type", OptionalString(metadata_p.ContentType())},
+	     {"content_encoding", OptionalString(metadata_p.ContentEncoding())},
+	     {"etag", OptionalString(metadata_p.Etag())},
+	     {"last_modified", std::move(modified)},
+	     {"version", OptionalString(metadata_p.Version())},
+	     {"is_current", metadata_p.IsCurrent() ? Value::BOOLEAN(*metadata_p.IsCurrent()) : Value(LogicalType::BOOLEAN)},
+	     {"is_deleted", Value::BOOLEAN(metadata_p.IsDeleted())},
+	     {"content_language", OptionalString(metadata_p.ContentLanguage())},
+	     {"user_metadata", UserMetadata(metadata_p)}});
+}
 
 OpenDALFileSystem::OpenDALFileSystem(const unordered_map<string, string> &config_p) : config(config_p) {
 }
@@ -156,7 +208,7 @@ unique_ptr<FileHandle> OpenDALFileSystem::OpenFile(const string &path_p, FileOpe
 	}
 	if (options.read) {
 		opendal::ReaderOptions reader_options;
-		auto metadata = StatObject(*op, parsed_path.path, &reader_options);
+		auto metadata = StatObject(*op, parsed_path.path, reader_options);
 		return make_uniq<OpenDALReadHandle>(*this, std::move(op), path_p, std::move(parsed_path.path), flags_p,
 		                                    std::move(metadata), reader_options);
 	}
@@ -211,6 +263,19 @@ bool OpenDALFileSystem::Trim(FileHandle &handle_p, idx_t offset_p, idx_t length_
 
 FileMetadata OpenDALFileSystem::Stats(FileHandle &handle_p) {
 	return handle_p.Cast<OpenDALFileHandle>().Stats();
+}
+
+optional<FileMetadata> OpenDALFileSystem::GetStatsIfExists(const OpenFileInfo &file_p,
+                                                           optional_ptr<FileOpener> opener_p) {
+	OpenDALPath parsed_path;
+	auto op = CreateOperator(file_p.path, parsed_path, opener_p);
+	auto metadata = TryStat(*op, parsed_path.path);
+	if (!metadata) {
+		return nullopt;
+	}
+	auto result = ConvertMetadata(*metadata);
+	result.extended_file_info.emplace("opendal_stats", OpenDALStatsValue(*metadata));
+	return result;
 }
 
 timestamp_t OpenDALFileSystem::GetLastModifiedTime(FileHandle &handle_p) {
@@ -457,7 +522,7 @@ idx_t OpenDALFileHandle::Size() const {
 
 FileMetadata OpenDALFileHandle::Stats() const {
 	EnsureOpen();
-	return StatObject(*op, path);
+	return ConvertMetadata(op->Stat(path));
 }
 
 string OpenDALFileHandle::VersionTag() const {

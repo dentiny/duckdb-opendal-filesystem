@@ -16,6 +16,9 @@ namespace duckdb {
 class OpenDALFileHandle;
 struct OpenDALPath;
 
+//! One typed SQL struct covering the fields exposed by the OpenDAL C++ binding.
+Value OpenDALStatsValue(const opendal::Metadata &metadata_p);
+
 class OpenDALFileSystem : public FileSystem {
 public:
 	// TODO(hjiang): revisit config to represent the configuration of the OpenDAL operator.
@@ -34,6 +37,8 @@ public:
 	string GetVersionTag(FileHandle &handle_p) override;
 	FileType GetFileType(FileHandle &handle_p) override;
 	FileMetadata Stats(FileHandle &handle_p) override;
+	optional<FileMetadata> GetStatsIfExists(const OpenFileInfo &file_p,
+	                                        optional_ptr<FileOpener> opener_p = nullptr) override;
 	void FileSync(FileHandle &handle_p) override;
 	void Reset(FileHandle &handle_p) override;
 	void Seek(FileHandle &handle_p, idx_t location_p) override;
