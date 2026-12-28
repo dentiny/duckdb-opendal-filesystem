@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Upgrade OpenDAL to `v0.60.0`. Its C++ binding requires Rust 1.95 or newer.
+
 ## 0.3.1 - 2026-11-23
 
 ### Changed

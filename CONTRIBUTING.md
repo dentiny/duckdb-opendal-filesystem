@@ -24,7 +24,7 @@
 
 * Install `ccache` to improve compilation speed.
 * Initialize dependencies with `git submodule update --init --recursive`.
-* The OpenDAL C++ binding requires a Rust toolchain with Cargo.
+* The OpenDAL C++ binding requires Rust 1.95 or newer with Cargo.
 * Build the project with `CMAKE_BUILD_PARALLEL_LEVEL=12 make reldebug`.
 
 ## Testing
