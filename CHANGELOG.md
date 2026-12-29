@@ -1,9 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-29
+
+### Added
+
+- Support recursive glob patterns on OpenDAL storage backends.
+- Return object metadata as a DuckDB struct with `opendal_stats(uri)`.
+
+### Fixed
+
+- Use conditional writes for exclusive file creation and check the ETag observed at open when reading.
 
 ### Changed
 
+- Stream directory listings, use directory hints for prefix checks, and use native recursive deletion when supported.
+- Reuse object size and stat results to reduce remote requests.
 - Upgrade OpenDAL to `v0.60.0`. Its C++ binding requires Rust 1.95 or newer.
 
 ## 0.3.1 - 2026-11-23
