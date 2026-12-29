@@ -75,6 +75,15 @@ set(OPENDAL_FEATURES
     CACHE STRING "OpenDAL storage backend features" FORCE)
 add_subdirectory(opendal/bindings/cpp opendal-cpp)
 
+# The generated CXX headers and Linux link response file belong to this
+# build tree. DuckDB also exports opendal_cpp for installation.
+foreach(prop IN ITEMS INTERFACE_INCLUDE_DIRECTORIES INTERFACE_LINK_DEPENDS)
+  get_target_property(paths opendal_cpp ${prop})
+  if(paths)
+    set_property(TARGET opendal_cpp PROPERTY ${prop} "$<BUILD_INTERFACE:${paths}>")
+  endif()
+endforeach()
+
 # OpenDAL installs its default HTTP transporter from a Rust static constructor.
 # Retain the Rust archive published by the binding so that constructor is not
 # discarded by the final executable or extension link.
@@ -83,8 +92,7 @@ if(APPLE OR (UNIX AND NOT WIN32))
                       INTERFACE_LINK_LIBRARIES)
   list(GET OPENDAL_CPP_INTERFACE_LIBS 0 OPENDAL_RUST_LIB)
   list(REMOVE_ITEM OPENDAL_CPP_INTERFACE_LIBS "${OPENDAL_RUST_LIB}")
-  set_target_properties(opendal_cpp PROPERTIES INTERFACE_LINK_LIBRARIES
-                                               "${OPENDAL_CPP_INTERFACE_LIBS}")
+  set_property(TARGET opendal_cpp PROPERTY INTERFACE_LINK_LIBRARIES "")
   if(APPLE AND Rust_CARGO_TARGET)
     get_filename_component(OPENDAL_RUST_TARGET_DIR "${OPENDAL_RUST_LIB}"
                            DIRECTORY)
@@ -106,6 +114,13 @@ if(APPLE OR (UNIX AND NOT WIN32))
     target_link_libraries(
       opendal_cpp INTERFACE "-Wl,--whole-archive" "${OPENDAL_RUST_LIB}"
                             "-Wl,--no-whole-archive")
+  endif()
+  # Linux's response file supplies native libraries after the Rust archive.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(opendal_cpp INTERFACE
+                          "$<BUILD_INTERFACE:${OPENDAL_CPP_INTERFACE_LIBS}>")
+  else()
+    target_link_libraries(opendal_cpp INTERFACE ${OPENDAL_CPP_INTERFACE_LIBS})
   endif()
 endif()
 
