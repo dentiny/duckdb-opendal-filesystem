@@ -484,17 +484,6 @@ bool OpenDALFileSystem::IsPathAbsolute(const string &path_p) {
 	return OpenDALPath::TryParse(path_p, path);
 }
 
-vector<OpenFileInfo> OpenDALFileSystem::Glob(const string &path_p, FileOpener *opener_p) {
-	OpenDALPath path;
-	const bool is_http = OpenDALPath::TryParse(path_p, path) && path.scheme == "http";
-	const bool has_glob =
-	    is_http ? path_p.find('*') != string::npos || path_p.find('[') != string::npos : HasGlob(path_p);
-	if (has_glob) {
-		throw InvalidInputException("Globs (`*`) for generic OpenDAL files are not supported");
-	}
-	return {OpenFileInfo(path_p)};
-}
-
 bool OpenDALFileSystem::OnDiskFile(FileHandle &handle_p) {
 	return false;
 }

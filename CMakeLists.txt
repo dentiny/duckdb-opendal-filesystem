@@ -112,6 +112,7 @@ endif()
 add_library(
   duckdb_opendalfs_core STATIC
   src/opendal_file_system.cpp
+  src/opendal_glob.cpp
   src/opendal_layer_options.cpp
   src/opendal_open_options.cpp
   src/opendal_path.cpp
